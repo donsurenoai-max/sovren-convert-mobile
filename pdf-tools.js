@@ -2,13 +2,34 @@ const vendor = new URL('./vendor/', import.meta.url);
 let pdfModule;
 let ocrScript;
 
+const pdfLimit = 200 * 1024 ** 2;
+const chunkSize = 256 * 1024;
+
 async function openPdf(file) {
-  if (file.size > 40 * 1024 ** 2) throw new Error('Выберите PDF размером до 40 МБ.');
+  if (file.size > pdfLimit) throw new Error('Выберите PDF размером до 200 МиБ.');
   pdfModule ??= import('./vendor/pdf.mjs');
   const pdf = await pdfModule;
   pdf.GlobalWorkerOptions.workerSrc = new URL('pdf.worker.mjs', vendor).href;
-  const task = pdf.getDocument({
-    data: await file.arrayBuffer(), isEvalSupported: false, useSystemFonts: true,
+  let task;
+  let readError;
+  class FileRange extends pdf.PDFDataRangeTransport {
+    stopped = false;
+
+    requestDataRange(begin, end) {
+      void file.slice(begin, end).arrayBuffer().then(buffer => {
+        if (!this.stopped) this.onDataRange(begin, new Uint8Array(buffer));
+      }).catch(() => {
+        readError = new Error('Не удалось прочитать PDF. Откройте копию файла, сохранённую на устройстве.');
+        if (!this.stopped) void task.destroy().catch(() => {});
+      });
+    }
+
+    abort() { this.stopped = true; }
+  }
+  const initial = new Uint8Array(await file.slice(0, chunkSize).arrayBuffer());
+  task = pdf.getDocument({
+    range: new FileRange(file.size, initial, true, file.name), rangeChunkSize: chunkSize,
+    disableStream: true, disableAutoFetch: true, isEvalSupported: false, useSystemFonts: true,
     cMapUrl: new URL('cmaps/', vendor).href, cMapPacked: true,
     standardFontDataUrl: new URL('standard_fonts/', vendor).href
   });
@@ -16,6 +37,7 @@ async function openPdf(file) {
     return await task.promise;
   } catch (error) {
     await task.destroy().catch(() => {});
+    if (readError) throw readError;
     if (error.name === 'PasswordException') throw new Error('PDF защищён паролем. Откройте и сохраните незашифрованную копию.');
     throw error;
   }

@@ -1,7 +1,7 @@
 import { archive, documentTypes, makeDelimited, makeSpreadsheet, makeWord, outputExtension, pdfTargets, textTargets, writeDocument } from './document-output.js';
-import { pdfImages, pdfText } from './pdf-tools.js';
+import { pdfImages, pdfText } from './pdf-tools.js?v=0.1.5';
 import { markupText, readDelimited, readRtf } from './text-input.js';
-export { renderPdf } from './pdf-tools.js';
+export { renderPdf } from './pdf-tools.js?v=0.1.5';
 
 const coreURL = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/ffmpeg-core';
 const coreIntegrity = {
@@ -268,9 +268,9 @@ function splitTable(source, ext) {
   return readDelimited(source, delimiter);
 }
 export async function documentText(file, signal) {
-  checkDocumentSize(file);
   const ext = extension(file);
   if (ext === 'pdf') return (await pdfText(file, { signal })).join('\n\n').trim();
+  checkDocumentSize(file);
   if (officeMedia.test(ext)) {
     const value = await officeContent(file, signal);
     return Array.isArray(value) ? value.map(row => row.join('\t')).join('\n') : value;
@@ -289,8 +289,8 @@ async function exportImages(file, target, signal, report) {
   return new Blob([await archive(files, signal)], { type: mime('zip') });
 }
 async function convertDocument(file, target, signal, report) {
-  checkDocumentSize(file);
   const ext = extension(file);
+  if (ext !== 'pdf') checkDocumentSize(file);
   if (target === 'docx-layout') return makeWord([], signal, await pdfImages(file, target, signal, report));
   if (target === 'images' || target === 'pages-png' || target === 'pages-jpg') return exportImages(file, target, signal, report);
   if (['xlsx', 'csv', 'tsv'].includes(target)) {

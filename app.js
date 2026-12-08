@@ -1,4 +1,4 @@
-import { abortCheck, catalog, category, convert, documentText, extension, formatHint, formatLabel, formats, imageCanvas, renderPdf } from './engine.js';
+import { abortCheck, catalog, category, convert, documentText, extension, formatHint, formatLabel, formats, imageCanvas, renderPdf } from './engine.js?v=0.1.5';
 
 const byId = id => document.getElementById(id);
 const queue = byId('queue');
@@ -273,7 +273,25 @@ byId('install').onclick = async () => {
   await prompt.prompt();
 };
 if ('serviceWorker' in navigator) {
-  void navigator.serviceWorker.register('./sw.js').catch(() => {
+  const workers = navigator.serviceWorker;
+  let controller = workers.controller;
+  workers.addEventListener('controllerchange', () => {
+    const next = workers.controller;
+    const updated = controller && next && controller !== next;
+    controller = next;
+    if (!updated) return;
+    if (!items.length && !operation) location.reload();
+    else byId('update-notice').hidden = false;
+  });
+  byId('apply-update').onclick = () => {
+    if (operation) { status.textContent = 'Дождитесь окончания конвертации, чтобы обновить приложение.'; return; }
+    location.reload();
+  };
+  void workers.register('./sw.js', { updateViaCache: 'none' }).then(registration => {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') void registration.update().catch(() => {});
+    });
+  }).catch(() => {
     status.textContent = 'Автономный режим недоступен. Конвертация возможна при подключении к сети.';
   });
 }

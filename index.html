@@ -12,13 +12,14 @@
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./assets/icon-192.png">
 <link rel="apple-touch-icon" href="./assets/icon-180.png">
-<link rel="stylesheet" href="./app.css">
-<script type="module" src="./app.js"></script>
+<link rel="stylesheet" href="./app.css?v=0.1.5">
+<script type="module" src="./app.js?v=0.1.5"></script>
 </head>
 <body>
 <header><div class="brand"><img src="./assets/Brand.png" alt="SŌVREN"><span>CONVERT</span></div><button id="install" class="secondary">Установить</button></header>
 <main>
 <section class="intro"><h1>Конвертация файлов</h1><p>Фото, видео, аудио и документы обрабатываются на устройстве. Для первой конвертации видео или аудио нужен интернет.</p><button class="primary" id="pick">Выбрать файлы</button><input id="files" type="file" multiple hidden></section>
+<p id="update-notice" hidden><button id="apply-update" type="button">Загрузить новую версию</button></p>
 <p id="status" role="status" aria-live="polite"></p>
 <div class="work">
 <section aria-labelledby="queue-title"><h2 id="queue-title">Файлы <span id="count"></span></h2><ul id="queue"></ul></section>
@@ -30,5 +31,5 @@
 <details><summary>Поддерживаемые форматы</summary><div id="formats"></div></details>
 </main>
 <dialog id="installation"><h2>Установка</h2><p>iPhone: откройте страницу в Safari, нажмите «Поделиться» → «На экран Домой» → «Добавить». Если появится переключатель «Открыть как веб-приложение», включите его.</p><p>Android: откройте меню Chrome и выберите «Установить приложение» или «Добавить на главный экран».</p><form method="dialog"><button class="primary">Закрыть</button></form></dialog>
-<footer><span>Mobile · 0.1.4</span><a href="./licenses.html">Лицензии</a><span>suren.arakelyan_</span></footer>
+<footer><span>Mobile · 0.1.5</span><a href="./licenses.html">Лицензии</a><span>suren.arakelyan_</span></footer>
 </body></html>
