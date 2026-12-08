@@ -1,8 +1,9 @@
-const shell = 'sovren-convert-mobile-0.1.3-1';
+const shell = 'sovren-convert-mobile-0.1.3-2';
 const heavy = 'sovren-convert-engines-0.1.3-1';
 const coreURL = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/ffmpeg-core';
 const files = [
   './', './index.html', './app.css', './app.js', './engine.js', './manifest.webmanifest', './licenses.html',
+  './licenses/fflate.txt', './licenses/heic2any.txt', './licenses/pdf-lib.txt', './licenses/pdfjs.txt',
   './assets/Brand.png', './assets/icon-180.png', './assets/icon-192.png', './assets/icon-512.png',
   './vendor/index.js', './vendor/classes.js', './vendor/const.js', './vendor/errors.js',
   './vendor/types.js', './vendor/utils.js', './vendor/worker.js', './vendor/fflate.js',
@@ -20,7 +21,9 @@ self.addEventListener('fetch', event => {
   const scope = self.registration.scope;
   const core = [coreURL + '.js', coreURL + '.wasm'].includes(request.url);
   if (request.method !== 'GET' || (!core && !request.url.startsWith(scope)) || request.headers.has('range')) return;
-  if (request.mode === 'navigate') {
+  const pathname = new URL(request.url).pathname;
+  const home = new URL(scope).pathname;
+  if (request.mode === 'navigate' && (pathname === home || pathname === home + 'index.html')) {
     event.respondWith(caches.open(shell).then(cache => cache.match('./index.html')).then(cached => cached || fetch(request)));
     return;
   }
