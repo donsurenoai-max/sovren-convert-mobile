@@ -1,7 +1,7 @@
 import { archive, documentTypes, makeDelimited, makeSpreadsheet, makeWord, outputExtension, pdfTargets, textTargets, writeDocument } from './document-output.js';
-import { pdfImages, pdfText } from './pdf-tools.js?v=0.1.5';
+import { pdfImages, pdfText } from './pdf-tools.js?v=0.1.6';
 import { markupText, readDelimited, readRtf } from './text-input.js';
-export { renderPdf } from './pdf-tools.js?v=0.1.5';
+export { renderPdf } from './pdf-tools.js?v=0.1.6';
 
 const coreURL = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/ffmpeg-core';
 const coreIntegrity = {
@@ -37,7 +37,7 @@ async function startEngine(ffmpeg, signal) {
 }
 const types = {
   ...documentTypes,
-  jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', tiff: 'image/tiff', gif: 'image/gif',
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', tif: 'image/tiff', bmp: 'image/bmp', heic: 'image/heic', avif: 'image/avif', png: 'image/png', webp: 'image/webp', tiff: 'image/tiff', gif: 'image/gif',
   mp4: 'video/mp4', mov: 'video/quicktime', mkv: 'video/x-matroska', webm: 'video/webm',
   mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', flac: 'audio/flac', aiff: 'audio/aiff', caf: 'audio/x-caf',
   pdf: 'application/pdf', txt: 'text/plain', json: 'application/json', md: 'text/markdown', csv: 'text/csv'
@@ -54,8 +54,8 @@ const tabular = /^(csv|tsv|xlsx|ods)$/;
 const labels = {
   docx: 'Word DOCX · редактируемый текст', 'docx-layout': 'Word DOCX · внешний вид PDF',
   rtf: 'RTF · Microsoft Word', odt: 'ODT · OpenDocument', txt: 'TXT · только текст',
-  'txt-ocr': 'TXT · распознать все страницы (OCR)', images: 'ZIP · только встроенные изображения',
-  'pages-png': 'ZIP · страницы PNG', 'pages-jpg': 'ZIP · страницы JPG', xlsx: 'XLSX · Excel'
+  'txt-ocr': 'TXT · распознать все страницы (OCR)', images: 'Только встроенные изображения',
+  'pages-png': 'Страницы PNG · отдельные файлы', 'pages-jpg': 'Страницы JPG · отдельные файлы', xlsx: 'XLSX · Excel'
 };
 export const formatLabel = target => labels[target] || target.toUpperCase();
 export function formatHint(file, target) {
@@ -281,18 +281,26 @@ export async function documentText(file, signal) {
   return text;
 }
 async function exportImages(file, target, signal, report) {
-  const files = extension(file) === 'pdf'
-    ? Object.fromEntries((await pdfImages(file, target, signal, report)).map(({ name, bytes }) => [name, bytes]))
-    : Object.fromEntries(Object.entries(await documentZip(file, signal, name => /\.(png|jpe?g|gif|webp|bmp|tiff?|heic|avif)$/i.test(name)))
-      .map(([name, bytes], index) => ['image-' + (index + 1) + '.' + name.split('.').pop().toLowerCase(), bytes]));
-  if (!Object.keys(files).length) throw new Error('В документе нет встроенных растровых изображений.');
-  return new Blob([await archive(files, signal)], { type: mime('zip') });
+  const extracted = extension(file) === 'pdf'
+    ? (await pdfImages(file, target, signal, report)).map(({ name, bytes }) => [name, bytes])
+    : Object.entries(await documentZip(file, signal, name => /\.(png|jpe?g|gif|webp|bmp|tiff?|heic|avif)$/i.test(name)))
+      .map(([name, bytes], index) => ['image-' + (index + 1) + '.' + name.split('.').pop().toLowerCase(), bytes]);
+  if (!extracted.length) throw new Error('В документе нет встроенных растровых изображений.');
+  return extracted.map(([name, bytes]) => new File([bytes], name, { type: mime(extension({ name })) }));
+}
+
+export async function makeResultArchive(files, name, signal) {
+  const entries = {};
+  for (const file of files) {
+    abortCheck(signal);
+    entries[file.name] = new Uint8Array(await file.arrayBuffer());
+  }
+  return new File([await archive(entries, signal)], name, { type: mime('zip') });
 }
 async function convertDocument(file, target, signal, report) {
   const ext = extension(file);
   if (ext !== 'pdf') checkDocumentSize(file);
   if (target === 'docx-layout') return makeWord([], signal, await pdfImages(file, target, signal, report));
-  if (target === 'images' || target === 'pages-png' || target === 'pages-jpg') return exportImages(file, target, signal, report);
   if (['xlsx', 'csv', 'tsv'].includes(target)) {
     const rows = ext === 'csv' || ext === 'tsv' ? splitTable(await file.text(), ext) : await officeContent(file, signal);
     return target === 'xlsx' ? makeSpreadsheet(rows, signal) : new Blob([makeDelimited(rows, target)], { type: mime(target) });
@@ -352,6 +360,12 @@ async function makePdf(content, signal) {
 }
 export async function convert(file, target, signal, report) {
   if (!formats(file).includes(target)) throw new Error('Этот формат недоступен для файла.');
+  const stem = file.name.replace(/\.[^.]+$/, '') || 'convert';
+  if (['images', 'pages-png', 'pages-jpg'].includes(target)) {
+    const files = await exportImages(file, target, signal, report);
+    abortCheck(signal);
+    return { files, archiveName: stem + '-' + target + '.zip' };
+  }
   const kind = category(file);
   let blob;
   if (kind === 'Документы') {
@@ -380,7 +394,7 @@ export async function convert(file, target, signal, report) {
     blob = await transcode(file, args, target, signal, report);
   }
   abortCheck(signal);
-  const stem = file.name.replace(/\.[^.]+$/, '') || 'convert';
-  const qualifier = { 'docx-layout': '-layout', 'txt-ocr': '-ocr', images: '-images', 'pages-png': '-pages-png', 'pages-jpg': '-pages-jpg' }[target] || '';
-  return new File([blob], stem + qualifier + '.' + outputExtension(target), { type: blob.type });
+  const qualifier = { 'docx-layout': '-layout', 'txt-ocr': '-ocr' }[target] || '';
+  const output = new File([blob], stem + qualifier + '.' + outputExtension(target), { type: blob.type });
+  return { files: [output] };
 }

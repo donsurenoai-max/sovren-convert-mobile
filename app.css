@@ -41,3 +41,10 @@ a{color:var(--amber)}
 #format{max-width:100%;min-width:0;text-overflow:ellipsis}
 #format-hint{margin:8px 0 0;font-size:.87rem}
 #format-hint:empty{display:none}
+
+#result-files{max-height:17rem;overflow:auto;margin-bottom:12px}
+#result-files li button{min-width:0}
+.zip-choice{display:flex;align-items:center;gap:6px;min-height:44px;padding:0 6px;white-space:nowrap;font-size:.85rem}
+.zip-choice input{width:20px;height:20px;accent-color:var(--amber)}
+#zip-status{margin:8px 0 0}
+#zip-status:empty{display:none}

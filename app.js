@@ -1,4 +1,4 @@
-import { abortCheck, catalog, category, convert, documentText, extension, formatHint, formatLabel, formats, imageCanvas, renderPdf } from './engine.js?v=0.1.5';
+import { abortCheck, catalog, category, convert, documentText, extension, formatHint, formatLabel, formats, imageCanvas, makeResultArchive, renderPdf } from './engine.js?v=0.1.6';
 
 const byId = id => document.getElementById(id);
 const queue = byId('queue');
@@ -124,7 +124,7 @@ function updateQueue() {
     remove.onclick = () => {
       if (operation?.item === item) operation.controller.abort();
       items.splice(items.indexOf(item), 1);
-      if (item.resultURL) URL.revokeObjectURL(item.resultURL);
+      disposeResult(item.result);
       if (item === selected) select(items[0]);
       else updateQueue();
     };
@@ -138,15 +138,94 @@ function updateQueue() {
   }
 }
 
+function invalidateArchive(batch) {
+  batch.archiveJob?.abort();
+  batch.archiveJob = undefined;
+  if (batch.archiveURL) URL.revokeObjectURL(batch.archiveURL);
+  batch.archiveURL = undefined;
+}
+
+function disposeResult(batch) {
+  if (!batch) return;
+  if (batch.fileURL) URL.revokeObjectURL(batch.fileURL);
+  invalidateArchive(batch);
+}
+
+function activeResult() {
+  const batch = selected?.result;
+  return batch?.files[batch.active];
+}
+
+function updateArchiveControls() {
+  const batch = selected.result;
+  const count = batch.checked.size;
+  byId('toggle-zip-selection').hidden = !batch.archiveName || batch.files.length < 2;
+  byId('toggle-zip-selection').textContent = count === batch.files.length ? 'Снять все отметки ZIP' : 'Отметить все для ZIP';
+  byId('zip-controls').hidden = !batch.archiveName;
+  byId('prepare-zip').textContent = 'Собрать ZIP (' + count + ')';
+  byId('prepare-zip').disabled = !count || Boolean(batch.archiveJob);
+  const link = byId('download-zip');
+  link.hidden = !batch.archiveURL;
+  if (batch.archiveURL) {
+    link.href = batch.archiveURL;
+    link.download = batch.archiveName;
+  } else link.removeAttribute('href');
+}
+
 function showResult() {
-  const file = selected?.result;
-  const panel = byId('result');
-  panel.hidden = !file;
-  if (!file) { clearPreview(resultPreview); return; }
+  const batch = selected?.result;
+  byId('result').hidden = !batch;
+  const list = byId('result-files');
+  list.replaceChildren();
+  if (!batch) { clearPreview(resultPreview); return; }
+  const multi = Boolean(batch.archiveName);
+  byId('result-title').textContent = multi ? 'Файлы результата (' + batch.files.length + ')' : 'Результат';
+  list.hidden = !multi;
+  if (multi) {
+    for (const [index, file] of batch.files.entries()) {
+      const row = document.createElement('li');
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.textContent = file.name;
+      open.setAttribute('aria-current', String(index === batch.active));
+      open.onclick = () => {
+        batch.active = index;
+        for (const button of list.querySelectorAll('button')) button.setAttribute('aria-current', String(button === open));
+        showActiveResult();
+      };
+      const label = document.createElement('label');
+      label.className = 'zip-choice';
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = batch.checked.has(index);
+      box.setAttribute('aria-label', 'Добавить в ZIP: ' + file.name);
+      box.onchange = () => {
+        if (box.checked) batch.checked.add(index);
+        else batch.checked.delete(index);
+        invalidateArchive(batch);
+        byId('zip-status').textContent = '';
+        updateArchiveControls();
+      };
+      label.append(box, 'В ZIP');
+      row.append(open, label);
+      list.append(row);
+    }
+  }
+  byId('zip-status').textContent = '';
+  updateArchiveControls();
+  showActiveResult();
+}
+
+function showActiveResult() {
+  const batch = selected.result;
+  const file = activeResult();
+  if (batch.fileURL) URL.revokeObjectURL(batch.fileURL);
+  batch.fileURL = URL.createObjectURL(file);
   byId('result-name').textContent = file.name;
   const download = byId('download');
-  download.href = selected.resultURL;
+  download.href = batch.fileURL;
   download.download = file.name;
+  download.setAttribute('aria-label', 'Скачать ' + file.name);
   const canShare = navigator.canShare?.({ files: [file] });
   byId('share').hidden = !canShare;
   const photo = ['jpg', 'png'].includes(extension(file));
@@ -232,10 +311,9 @@ byId('conversion').onsubmit = async event => {
       operation.value = value;
       if (selected === item) updateControls();
     });
-    if (item.resultURL) URL.revokeObjectURL(item.resultURL);
-    item.result = result;
-    item.resultURL = URL.createObjectURL(result);
-    status.textContent = 'Готово · ' + result.name;
+    disposeResult(item.result);
+    item.result = { ...result, active: 0, checked: new Set(result.files.keys()) };
+    status.textContent = 'Готово · ' + (result.archiveName ? 'Файлов: ' + result.files.length : result.files[0].name);
     if (selected === item) showResult();
   } catch (error) {
     status.textContent = signal.aborted ? 'Конвертация отменена.' :
@@ -247,12 +325,43 @@ byId('conversion').onsubmit = async event => {
 };
 byId('cancel').onclick = () => operation?.controller.abort();
 byId('share').onclick = async () => {
-  const file = selected?.result;
+  const file = activeResult();
   if (!file) return;
   try {
     await navigator.share({ files: [file] });
   } catch (error) {
     if (error.name !== 'AbortError') status.textContent = 'Системное меню недоступно для этого файла. Используйте «Скачать».';
+  }
+};
+
+byId('toggle-zip-selection').onclick = () => {
+  const batch = selected.result;
+  const checkAll = batch.checked.size !== batch.files.length;
+  batch.checked = new Set(checkAll ? batch.files.keys() : []);
+  for (const box of byId('result-files').querySelectorAll('input')) box.checked = checkAll;
+  invalidateArchive(batch);
+  byId('zip-status').textContent = '';
+  updateArchiveControls();
+};
+byId('prepare-zip').onclick = async () => {
+  const batch = selected?.result;
+  if (!batch?.checked.size || batch.archiveJob) return;
+  invalidateArchive(batch);
+  const controller = new AbortController();
+  batch.archiveJob = controller;
+  byId('zip-status').textContent = 'Собираю архив…';
+  updateArchiveControls();
+  try {
+    const files = batch.files.filter((_, index) => batch.checked.has(index));
+    const zip = await makeResultArchive(files, batch.archiveName, controller.signal);
+    abortCheck(controller.signal);
+    batch.archiveURL = URL.createObjectURL(zip);
+    if (selected?.result === batch) byId('zip-status').textContent = 'Архив готов.';
+  } catch (error) {
+    if (!controller.signal.aborted && selected?.result === batch) byId('zip-status').textContent = error.message || 'Не удалось собрать архив.';
+  } finally {
+    if (batch.archiveJob === controller) batch.archiveJob = undefined;
+    if (selected?.result === batch) updateArchiveControls();
   }
 };
 

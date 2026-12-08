@@ -12,8 +12,8 @@
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./assets/icon-192.png">
 <link rel="apple-touch-icon" href="./assets/icon-180.png">
-<link rel="stylesheet" href="./app.css?v=0.1.5">
-<script type="module" src="./app.js?v=0.1.5"></script>
+<link rel="stylesheet" href="./app.css?v=0.1.6">
+<script type="module" src="./app.js?v=0.1.6"></script>
 </head>
 <body>
 <header><div class="brand"><img src="./assets/Brand.png" alt="SŌVREN"><span>CONVERT</span></div><button id="install" class="secondary">Установить</button></header>
@@ -25,11 +25,11 @@
 <section aria-labelledby="queue-title"><h2 id="queue-title">Файлы <span id="count"></span></h2><ul id="queue"></ul></section>
 <section id="detail" hidden aria-labelledby="preview-title"><h2 id="preview-title">Просмотр</h2><p id="file-name"></p><div id="preview"></div>
 <form id="conversion"><label for="format">Формат результата</label><div class="actions"><select id="format" aria-describedby="format-hint"></select><button class="primary" id="convert">Конвертировать</button><button type="button" id="cancel" hidden>Отменить</button></div><p id="format-hint"></p><progress id="progress" hidden max="1"></progress></form>
-<div id="result" hidden><h3>Результат</h3><div id="result-preview"></div><p id="result-name"></p><div class="actions"><button id="share" type="button" class="primary">Поделиться</button><a id="download" class="button secondary">Скачать</a></div><p id="save-hint"></p></div>
+<div id="result" hidden><h3 id="result-title">Результат</h3><button id="toggle-zip-selection" type="button" hidden>Снять отметки ZIP</button><ul id="result-files" hidden aria-label="Файлы результата"></ul><div id="result-preview"></div><p id="result-name"></p><div class="actions"><button id="share" type="button" class="primary">Поделиться</button><a id="download" class="button secondary">Скачать</a></div><p id="save-hint"></p><div id="zip-controls" hidden><div class="actions"><button id="prepare-zip" type="button">Собрать ZIP</button><a id="download-zip" class="button secondary" hidden>Скачать ZIP</a></div><p id="zip-status" role="status"></p></div></div>
 </section>
 </div>
 <details><summary>Поддерживаемые форматы</summary><div id="formats"></div></details>
 </main>
 <dialog id="installation"><h2>Установка</h2><p>iPhone: откройте страницу в Safari, нажмите «Поделиться» → «На экран Домой» → «Добавить». Если появится переключатель «Открыть как веб-приложение», включите его.</p><p>Android: откройте меню Chrome и выберите «Установить приложение» или «Добавить на главный экран».</p><form method="dialog"><button class="primary">Закрыть</button></form></dialog>
-<footer><span>Mobile · 0.1.5</span><a href="./licenses.html">Лицензии</a><span>suren.arakelyan_</span></footer>
+<footer><span>Mobile · 0.1.6</span><a href="./licenses.html">Лицензии</a><span>suren.arakelyan_</span></footer>
 </body></html>
