@@ -1,0 +1,270 @@
+import { abortCheck, catalog, category, convert, documentText, extension, formats, imageCanvas, renderPdf } from './engine.js';
+
+const byId = id => document.getElementById(id);
+const queue = byId('queue');
+const status = byId('status');
+const detail = byId('detail');
+const format = byId('format');
+const preview = byId('preview');
+const resultPreview = byId('result-preview');
+const pendingPreviews = new WeakMap();
+const items = [];
+let selected;
+let operation;
+let installPrompt;
+
+function previewMessage(container, text) {
+  const message = document.createElement('p');
+  message.textContent = text;
+  container.replaceChildren(message);
+}
+
+function clearPreview(container) {
+  const previous = pendingPreviews.get(container);
+  previous?.controller.abort();
+  if (previous?.url) URL.revokeObjectURL(previous.url);
+  pendingPreviews.delete(container);
+  container.replaceChildren();
+}
+
+async function showPreview(container, file) {
+  clearPreview(container);
+  const state = { controller: new AbortController() };
+  const signal = state.controller.signal;
+  pendingPreviews.set(container, state);
+  const kind = category(file);
+  if (kind === 'Фото' || kind === 'Видео' || kind === 'Аудио') {
+    const node = document.createElement({ 'Фото':'img', 'Видео':'video', 'Аудио':'audio' }[kind]);
+    state.url = URL.createObjectURL(file);
+    node.src = state.url;
+    if (node instanceof HTMLImageElement) node.alt = file.name;
+    else {
+      node.controls = true;
+      node.preload = 'metadata';
+      node.playsInline = true;
+    }
+    node.onerror = async () => {
+      if (signal.aborted) return;
+      if (['heic', 'heif'].includes(extension(file))) {
+        try {
+          const canvas = await imageCanvas(file, signal);
+          container.replaceChildren(canvas);
+          return;
+        } catch { if (signal.aborted) return; }
+      }
+      previewMessage(container, 'Браузер не может показать этот формат. Можно попробовать конвертацию.');
+    };
+    container.append(node);
+    return;
+  }
+  if (kind !== 'Документы') {
+    previewMessage(container, 'Предпросмотр для этого формата недоступен.');
+    return;
+  }
+  previewMessage(container, 'Открываю предпросмотр…');
+  try {
+    let node;
+    if (extension(file) === 'pdf') {
+      let page = 1;
+      const showPage = async () => {
+        const { canvas, pages } = await renderPdf(file, page);
+        abortCheck(signal);
+        if (pages === 1) { container.replaceChildren(canvas); return; }
+        const nav = document.createElement('div');
+        const prev = document.createElement('button');
+        const next = document.createElement('button');
+        const label = document.createElement('span');
+        prev.textContent = '←';
+        prev.setAttribute('aria-label', 'Предыдущая страница');
+        next.textContent = '→';
+        next.setAttribute('aria-label', 'Следующая страница');
+        label.textContent = ' ' + page + ' / ' + pages + ' ';
+        prev.disabled = page === 1;
+        next.disabled = page === pages;
+        const changePage = async direction => {
+          prev.disabled = next.disabled = true;
+          page += direction;
+          try { await showPage(); }
+          catch { if (!signal.aborted) previewMessage(container, 'Не удалось открыть страницу.'); }
+        };
+        prev.onclick = () => changePage(-1);
+        next.onclick = () => changePage(1);
+        nav.append(prev, label, next);
+        container.replaceChildren(canvas, nav);
+      };
+      await showPage();
+      return;
+    } else {
+      node = document.createElement('pre');
+      node.textContent = (await documentText(file, signal)).slice(0, 12000) || 'В документе нет доступного текста.';
+    }
+    abortCheck(signal);
+    container.replaceChildren(node);
+  } catch {
+    if (!signal.aborted) previewMessage(container, 'Не удалось открыть предпросмотр документа.');
+  }
+}
+
+function updateQueue() {
+  queue.replaceChildren();
+  byId('count').textContent = items.length ? String(items.length) : '';
+  for (const item of items) {
+    const row = document.createElement('li');
+    const choose = document.createElement('button');
+    choose.textContent = item.file.name;
+    choose.setAttribute('aria-current', String(item === selected));
+    choose.onclick = () => select(item);
+    const remove = document.createElement('button');
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', 'Удалить ' + item.file.name);
+    remove.onclick = () => {
+      if (operation?.item === item) operation.controller.abort();
+      items.splice(items.indexOf(item), 1);
+      if (item.resultURL) URL.revokeObjectURL(item.resultURL);
+      if (item === selected) select(items[0]);
+      else updateQueue();
+    };
+    row.append(choose, remove);
+    queue.append(row);
+  }
+  if (!items.length) {
+    const empty = document.createElement('li');
+    empty.textContent = 'Файлы ещё не выбраны.';
+    queue.append(empty);
+  }
+}
+
+function showResult() {
+  const file = selected?.result;
+  const panel = byId('result');
+  panel.hidden = !file;
+  if (!file) { clearPreview(resultPreview); return; }
+  byId('result-name').textContent = file.name;
+  const download = byId('download');
+  download.href = selected.resultURL;
+  download.download = file.name;
+  const canShare = navigator.canShare?.({ files: [file] });
+  byId('share').hidden = !canShare;
+  const photo = ['jpg', 'png'].includes(extension(file));
+  const video = ['mp4', 'mov'].includes(extension(file));
+  byId('save-hint').textContent = canShare ?
+    photo ? 'На iPhone выберите «Сохранить изображение», чтобы добавить фото в «Фото».' :
+    video ? 'На iPhone выберите «Сохранить видео», чтобы добавить ролик в «Фото».' :
+    'На iPhone выберите «Сохранить в Файлы».' :
+    'Используйте «Скачать», чтобы сохранить файл.';
+  void showPreview(resultPreview, file);
+}
+
+function updateControls() {
+  const active = operation?.item === selected && Boolean(operation);
+  byId('convert').disabled = Boolean(operation);
+  format.disabled = active;
+  byId('cancel').hidden = !active;
+  byId('progress').hidden = !active;
+  if (active && operation.value > 0) byId('progress').value = operation.value;
+  else byId('progress').removeAttribute('value');
+}
+
+function select(item) {
+  selected = item;
+  updateQueue();
+  detail.hidden = !item;
+  if (!item) {
+    clearPreview(preview);
+    clearPreview(resultPreview);
+    return;
+  }
+  byId('file-name').textContent = item.file.name + ' · ' + new Intl.NumberFormat('ru', {
+    style: 'unit', unit: 'megabyte', maximumFractionDigits: 2
+  }).format(item.file.size / 1e6);
+  void showPreview(preview, item.file);
+  const targets = formats(item.file);
+  format.replaceChildren(...targets.map(ext => new Option(ext.toUpperCase(), ext)));
+  if (item.target) format.value = item.target;
+  byId('conversion').hidden = !targets.length;
+  if (!targets.length) status.textContent = 'Для выбранного файла нет доступных форматов результата.';
+  showResult();
+  updateControls();
+}
+
+function addFiles(files) {
+  const added = Array.from(files, file => ({ file }));
+  items.push(...added);
+  status.textContent = '';
+  if (added.length) select(added[0]);
+}
+byId('pick').onclick = () => byId('files').click();
+byId('files').onchange = event => {
+  addFiles(event.target.files);
+  event.target.value = '';
+};
+document.addEventListener('dragover', event => {
+  if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+});
+document.addEventListener('drop', event => {
+  if (!event.dataTransfer.files.length) return;
+  event.preventDefault();
+  addFiles(event.dataTransfer.files);
+});
+format.onchange = () => { if (selected) selected.target = format.value; };
+byId('conversion').onsubmit = async event => {
+  event.preventDefault();
+  if (operation || !selected || !format.value) return;
+  const item = selected;
+  const target = item.target = format.value;
+  const controller = new AbortController();
+  operation = { item, controller, value: 0 };
+  const { signal } = controller;
+  status.textContent = 'Конвертация · ' + item.file.name;
+  updateControls();
+  try {
+    const result = await convert(item.file, target, signal, value => {
+      operation.value = value;
+      if (selected === item) updateControls();
+    });
+    if (item.resultURL) URL.revokeObjectURL(item.resultURL);
+    item.result = result;
+    item.resultURL = URL.createObjectURL(result);
+    status.textContent = 'Готово · ' + result.name;
+    if (selected === item) showResult();
+  } catch (error) {
+    status.textContent = signal.aborted ? 'Конвертация отменена.' :
+      'Ошибка · ' + (error instanceof Error ? error.message : String(error));
+  } finally {
+    operation = undefined;
+    updateControls();
+  }
+};
+byId('cancel').onclick = () => operation?.controller.abort();
+byId('share').onclick = async () => {
+  const file = selected?.result;
+  if (!file) return;
+  try {
+    await navigator.share({ files: [file] });
+  } catch (error) {
+    if (error.name !== 'AbortError') status.textContent = 'Системное меню недоступно для этого файла. Используйте «Скачать».';
+  }
+};
+
+for (const [label, [inputs, outputs]] of catalog) {
+  const paragraph = document.createElement('p');
+  const title = document.createElement('strong');
+  title.textContent = label;
+  paragraph.append(title, ' · ' + inputs.toUpperCase().replaceAll(' ', ', ') + ' → ' + outputs.toUpperCase().replaceAll(' ', ', '));
+  byId('formats').append(paragraph);
+}
+window.addEventListener('beforeinstallprompt', event => { event.preventDefault(); installPrompt = event; });
+window.addEventListener('appinstalled', () => { byId('install').hidden = true; });
+byId('install').hidden = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+byId('install').onclick = async () => {
+  if (!installPrompt) { byId('installation').showModal(); return; }
+  const prompt = installPrompt;
+  installPrompt = undefined;
+  await prompt.prompt();
+};
+if ('serviceWorker' in navigator) {
+  void navigator.serviceWorker.register('./sw.js').catch(() => {
+    status.textContent = 'Автономный режим недоступен. Конвертация возможна при подключении к сети.';
+  });
+}
+updateQueue();
