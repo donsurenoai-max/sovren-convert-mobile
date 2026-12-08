@@ -1,4 +1,35 @@
 const coreURL = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/ffmpeg-core';
+const coreIntegrity = {
+  js: 'sha256-Z6SPEWRfhUOfP95PIRkELBazdLkQIGt6eiTzQuKNyuM=',
+  wasm: 'sha256-n1eUelvVMNjwDFs/LLKjSS+qfl2CMxU0LWqGVtCmt7c=',
+};
+const coreCache = 'sovren-ffmpeg-core-0.12.10';
+
+async function coreAsset(ext, signal) {
+  const request = new Request(coreURL + '.' + ext + '?release=0.12.10', {
+    integrity: coreIntegrity[ext], signal
+  });
+  const cache = await globalThis.caches?.open(coreCache).catch(() => undefined);
+  const existing = await cache?.match(request);
+  if (existing) return existing.blob();
+  const response = await fetch(request);
+  if (!response.ok) throw new Error('Не удалось загрузить FFmpeg. Проверьте подключение к интернету.');
+  const blob = await response.blob();
+  if (cache) await cache.put(request, new Response(blob)).catch(() => {});
+  return blob;
+}
+
+async function startEngine(ffmpeg, signal) {
+  const core = await Promise.all(['js', 'wasm'].map(ext => coreAsset(ext, signal)));
+  abortCheck(signal);
+  const [coreURL, wasmURL] = core.map(blob => URL.createObjectURL(blob));
+  try {
+    await ffmpeg.load({ coreURL, wasmURL });
+  } finally {
+    URL.revokeObjectURL(coreURL);
+    URL.revokeObjectURL(wasmURL);
+  }
+}
 const types = {
   jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', tiff: 'image/tiff', gif: 'image/gif',
   mp4: 'video/mp4', mov: 'video/quicktime', mkv: 'video/x-matroska', webm: 'video/webm',
@@ -52,10 +83,7 @@ async function transcode(file, args, suffix, signal, report) {
   signal?.addEventListener('abort', terminate, { once: true });
   ffmpeg.on('progress', progress);
   try {
-    engineReady ??= ffmpeg.load({
-      coreURL: coreURL + '.js',
-      wasmURL: coreURL + '.wasm'
-    }).catch(error => { terminate(); throw error; });
+    engineReady ??= startEngine(ffmpeg, signal).catch(error => { terminate(); throw error; });
     await engineReady;
     const bytes = new Uint8Array(await file.arrayBuffer());
     abortCheck(signal);
