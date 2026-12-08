@@ -1,4 +1,4 @@
-import { abortCheck, catalog, category, convert, documentText, extension, formats, imageCanvas, renderPdf } from './engine.js';
+import { abortCheck, catalog, category, convert, documentText, extension, formatHint, formatLabel, formats, imageCanvas, renderPdf } from './engine.js';
 
 const byId = id => document.getElementById(id);
 const queue = byId('queue');
@@ -55,6 +55,10 @@ async function showPreview(container, file) {
       previewMessage(container, 'Браузер не может показать этот формат. Можно попробовать конвертацию.');
     };
     container.append(node);
+    return;
+  }
+  if (extension(file) === 'zip') {
+    previewMessage(container, 'ZIP-архив. Скачайте его, чтобы открыть извлечённые изображения.');
     return;
   }
   if (kind !== 'Документы') {
@@ -179,8 +183,9 @@ function select(item) {
   }).format(item.file.size / 1e6);
   void showPreview(preview, item.file);
   const targets = formats(item.file);
-  format.replaceChildren(...targets.map(ext => new Option(ext.toUpperCase(), ext)));
+  format.replaceChildren(...targets.map(ext => new Option(formatLabel(ext), ext)));
   if (item.target) format.value = item.target;
+  byId('format-hint').textContent = formatHint(item.file, format.value);
   byId('conversion').hidden = !targets.length;
   if (!targets.length) status.textContent = 'Для выбранного файла нет доступных форматов результата.';
   showResult();
@@ -206,7 +211,11 @@ document.addEventListener('drop', event => {
   event.preventDefault();
   addFiles(event.dataTransfer.files);
 });
-format.onchange = () => { if (selected) selected.target = format.value; };
+format.onchange = () => {
+  if (!selected) return;
+  selected.target = format.value;
+  byId('format-hint').textContent = formatHint(selected.file, format.value);
+};
 byId('conversion').onsubmit = async event => {
   event.preventDefault();
   if (operation || !selected || !format.value) return;
@@ -218,7 +227,8 @@ byId('conversion').onsubmit = async event => {
   status.textContent = 'Конвертация · ' + item.file.name;
   updateControls();
   try {
-    const result = await convert(item.file, target, signal, value => {
+    const result = await convert(item.file, target, signal, (value, message) => {
+      if (message) status.textContent = message;
       operation.value = value;
       if (selected === item) updateControls();
     });
@@ -250,7 +260,7 @@ for (const [label, [inputs, outputs]] of catalog) {
   const paragraph = document.createElement('p');
   const title = document.createElement('strong');
   title.textContent = label;
-  paragraph.append(title, ' · ' + inputs.toUpperCase().replaceAll(' ', ', ') + ' → ' + outputs.toUpperCase().replaceAll(' ', ', '));
+  paragraph.append(title, ' · ' + inputs.toUpperCase().replaceAll(' ', ', ') + ' → ' + outputs.toUpperCase().replaceAll(' ', ', ') + (label === 'Документы' ? ' · OCR и экспорт изображений из PDF' : ''));
   byId('formats').append(paragraph);
 }
 window.addEventListener('beforeinstallprompt', event => { event.preventDefault(); installPrompt = event; });

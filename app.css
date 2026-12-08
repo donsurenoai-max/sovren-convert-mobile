@@ -37,3 +37,7 @@ progress{width:100%;accent-color:var(--amber);margin-top:8px}
 dialog{max-width:min(460px,calc(100% - 24px));color:var(--text)}
 dialog::backdrop{background:#0009}
 a{color:var(--amber)}
+
+#format{max-width:100%;min-width:0;text-overflow:ellipsis}
+#format-hint{margin:8px 0 0;font-size:.87rem}
+#format-hint:empty{display:none}

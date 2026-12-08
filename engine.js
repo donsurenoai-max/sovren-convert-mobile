@@ -1,3 +1,8 @@
+import { archive, documentTypes, makeDelimited, makeSpreadsheet, makeWord, outputExtension, pdfTargets, textTargets, writeDocument } from './document-output.js';
+import { pdfImages, pdfText } from './pdf-tools.js';
+import { markupText, readDelimited, readRtf } from './text-input.js';
+export { renderPdf } from './pdf-tools.js';
+
 const coreURL = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/ffmpeg-core';
 const coreIntegrity = {
   js: 'sha256-Z6SPEWRfhUOfP95PIRkELBazdLkQIGt6eiTzQuKNyuM=',
@@ -31,6 +36,7 @@ async function startEngine(ffmpeg, signal) {
   }
 }
 const types = {
+  ...documentTypes,
   jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', tiff: 'image/tiff', gif: 'image/gif',
   mp4: 'video/mp4', mov: 'video/quicktime', mkv: 'video/x-matroska', webm: 'video/webm',
   mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', flac: 'audio/flac', aiff: 'audio/aiff', caf: 'audio/x-caf',
@@ -40,9 +46,30 @@ const groups = {
   'Фото': ['jpg jpeg png gif webp avif heic heif tiff tif bmp svg ico', 'jpg png webp tiff pdf'],
   'Видео': ['mp4 mov mkv webm avi m4v mpg mpeg 3gp mts m2ts ts wmv mxf flv', 'mp4 mov mkv webm wav flac mp3'],
   'Аудио': ['mp3 wav flac m4a mp4a aac aiff aif caf ogg opus wma mka ac3 eac3 aifc', 'wav flac m4a mp3 aiff caf'],
-  'Документы': ['pdf docx xlsx pptx odt ods odp epub txt md csv tsv json xml log srt vtt rst', 'txt pdf']
+  'Документы': ['pdf docx rtf xlsx pptx odt ods odp epub txt md html htm csv tsv json xml log srt vtt rst', 'docx rtf odt txt pdf html md json xlsx csv tsv']
 };
 export const catalog = Object.entries(groups);
+const officeMedia = /^(docx|xlsx|pptx|odt|ods|odp|epub)$/;
+const tabular = /^(csv|tsv|xlsx|ods)$/;
+const labels = {
+  docx: 'Word DOCX · редактируемый текст', 'docx-layout': 'Word DOCX · внешний вид PDF',
+  rtf: 'RTF · Microsoft Word', odt: 'ODT · OpenDocument', txt: 'TXT · только текст',
+  'txt-ocr': 'TXT · распознать все страницы (OCR)', images: 'ZIP · только встроенные изображения',
+  'pages-png': 'ZIP · страницы PNG', 'pages-jpg': 'ZIP · страницы JPG', xlsx: 'XLSX · Excel'
+};
+export const formatLabel = target => labels[target] || target.toUpperCase();
+export function formatHint(file, target) {
+  if (!target || category(file) !== 'Документы') return '';
+  const hints = {
+    'docx-layout': 'Страницы PDF вставляются в Word как изображения.',
+    images: 'Извлекает растровые изображения. Для векторной графики выберите экспорт страниц.',
+    'txt-ocr': 'Распознаёт русский и английский текст. Первая загрузка OCR требует интернета.',
+    docx: 'Переносит текст в Word. Для PDF без текстового слоя запускается OCR.',
+    txt: 'Извлекает текст. Для PDF без текстового слоя запускается OCR.',
+    xlsx: 'Создаёт лист Excel из значений. Формулы исходного документа преобразуются в значения, если они сохранены в файле.'
+  };
+  return hints[target] || '';
+}
 export const extension = file => file.name.split('.').pop().toLowerCase();
 export const mime = ext => types[ext] || 'application/octet-stream';
 export function category(file) {
@@ -54,8 +81,10 @@ export function formats(file) {
   const kind = category(file);
   const ext = extension(file);
   if (!kind) return [];
-  if (ext === 'json') return ['json', 'txt', 'pdf'];
-  return groups[kind][1].split(' ').filter(target => target !== ext || kind !== 'Документы');
+  if (kind !== 'Документы') return groups[kind][1].split(' ');
+  if (ext === 'pdf') return pdfTargets;
+  return [...textTargets, ...(tabular.test(ext) ? ['xlsx', 'csv', 'tsv'] : []),
+    ...(officeMedia.test(ext) ? ['images'] : [])].filter(target => target !== ext || target === 'json');
 }
 export const abortCheck = signal => signal?.throwIfAborted();
 
@@ -141,26 +170,6 @@ function canvasBlob(canvas, type) {
   }, type, 0.92));
 }
 
-let pdfModule;
-async function openPdf(file) {
-  pdfModule ??= import('./vendor/pdf.mjs');
-  const pdf = await pdfModule;
-  pdf.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdf.worker.mjs', import.meta.url).href;
-  return pdf.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false, useSystemFonts: true }).promise;
-}
-export async function renderPdf(file, index = 1) {
-  const pdf = await openPdf(file);
-  try {
-    const page = await pdf.getPage(index);
-    const viewport = page.getViewport({ scale: Math.min(1.5, 800 / page.view[2]) });
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.ceil(viewport.width);
-    canvas.height = Math.ceil(viewport.height);
-    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-    return { canvas, pages: pdf.numPages };
-  } finally { await pdf.destroy(); }
-}
-const archived = /^(docx|xlsx|pptx|odt|ods|odp|epub)$/;
 const matching = {
   docx: /^word\/document\.xml$/, xlsx: /^xl\/(sharedStrings|worksheets\/sheet\d+)\.xml$/,
   pptx: /^ppt\/slides\/slide\d+\.xml$/, odt: /^content\.xml$/, ods: /^content\.xml$/,
@@ -169,43 +178,56 @@ const matching = {
 function xmlText(xml, ext) {
   const document = new DOMParser().parseFromString(xml, 'application/xml');
   if (document.querySelector('parsererror')) {
-    if (ext === 'epub') return new DOMParser().parseFromString(xml, 'text/html').body.textContent;
+    if (ext === 'epub') return markupText(xml, true);
     return '';
   }
-  if (ext === 'epub') return document.getElementsByTagNameNS('*', 'body')[0]?.textContent.trim() || '';
+  if (ext === 'epub') return markupText(xml, true);
+  if (ext === 'ods') {
+    const output = [];
+    const namespace = 'urn:oasis:names:tc:opendocument:xmlns:table:1.0';
+    for (const row of document.getElementsByTagNameNS('*', 'table-row')) {
+      const rowRepeats = Number(row.getAttributeNS(namespace, 'number-rows-repeated') || 1);
+      const cells = [];
+      for (const cell of row.children) {
+        const repeats = Number(cell.getAttributeNS(namespace, 'number-columns-repeated') || 1);
+        const value = [...cell.getElementsByTagNameNS('*', 'p')].map(p => p.textContent).join('\n');
+        cells.push(...Array(Math.max(0, Math.min(Math.floor(repeats) || 1, 257 - cells.length))).fill(value));
+        if (cells.length === 257) break;
+      }
+      while (cells.length && !cells.at(-1)) cells.pop();
+      if (cells.length) output.push(...Array(Math.max(0, Math.min(Math.floor(rowRepeats) || 1, 50001 - output.length))).fill(cells));
+      if (output.length > 50000) throw new Error('В таблице больше 50 000 строк.');
+    }
+    return output;
+  }
   if (ext === 'xlsx') {
-    return [...document.querySelectorAll('row')].map(row => [...row.querySelectorAll('c')].map(cell => {
-      const value = cell.querySelector('v, t')?.textContent || '';
-      return cell.getAttribute('t') === 's' ? { stringIndex: Number(value) } : value;
-    }));
+    return [...document.querySelectorAll('row')].map(row => {
+      const result = [];
+      for (const cell of row.querySelectorAll('c')) {
+        const column = cell.getAttribute('r')?.match(/^[A-Z]+/)?.[0];
+        const index = column ? [...column].reduce((value, char) => value * 26 + char.charCodeAt(0) - 64, 0) - 1 : result.length;
+        if (index >= 256) throw new Error('В таблице больше 256 столбцов.');
+        const value = cell.querySelector('v')?.textContent ?? [...cell.querySelectorAll('t')].map(item => item.textContent).join('');
+        result[index] = cell.getAttribute('t') === 's' ? { stringIndex: Number(value) } : value;
+      }
+      return result;
+    });
   }
   return [...document.getElementsByTagNameNS('*', 'p')].map(node => node.textContent.trim()).filter(Boolean).join('\n');
 }
-export async function documentText(file, signal) {
+function checkDocumentSize(file) {
   if (file.size > 40 * 1024 ** 2) throw new Error('Выберите документ размером до 40 МБ.');
-  const ext = extension(file);
-  if (ext === 'pdf') {
-    const pdf = await openPdf(file);
-    try {
-      const pages = [];
-      for (let index = 1; index <= pdf.numPages; index++) {
-        abortCheck(signal);
-        const page = await pdf.getPage(index);
-        const text = await page.getTextContent();
-        pages.push(text.items.map(item => (item.str || '') + (item.hasEOL ? '\n' : ' ')).join('').trim());
-      }
-      return pages.join('\n\n').trim();
-    } finally { await pdf.destroy(); }
-  }
-  if (!archived.test(ext)) return file.text();
-  const { unzip, strFromU8 } = await import('./vendor/fflate.js');
+}
+async function documentZip(file, signal, accept) {
+  checkDocumentSize(file);
+  const { unzip } = await import('./vendor/fflate.js');
   let total = 0;
   const data = await file.arrayBuffer();
   const entries = await new Promise((resolve, reject) => {
     let overflow = false;
     unzip(new Uint8Array(data), {
       filter: entry => {
-        if (!matching[ext].test(entry.name)) return false;
+        if (!accept(entry.name)) return false;
         total += entry.originalSize;
         if (total > 48 * 1024 ** 2) overflow = true;
         return !overflow;
@@ -217,18 +239,69 @@ export async function documentText(file, signal) {
     });
   });
   abortCheck(signal);
+  return entries;
+}
+async function officeContent(file, signal) {
+  const ext = extension(file);
+  const { strFromU8 } = await import('./vendor/fflate.js');
+  const entries = await documentZip(file, signal, name => matching[ext].test(name));
   const names = Object.keys(entries).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   if (ext === 'xlsx') {
     const shared = entries['xl/sharedStrings.xml'];
     const strings = shared ? [...new DOMParser().parseFromString(strFromU8(shared), 'application/xml').querySelectorAll('si')]
       .map(node => [...node.querySelectorAll('t')].map(text => text.textContent).join('')) : [];
-    return names.filter(name => name.includes('/worksheets/')).map(name =>
-      xmlText(strFromU8(entries[name]), ext).map(row =>
-        row.map(value => typeof value === 'string' ? value : strings[value.stringIndex] ?? '').join('\t')
-      ).join('\n')
-    ).join('\n\n');
+    return names.filter(name => name.includes('/worksheets/')).flatMap((name, i) => [
+      ...(i ? [[]] : []),
+      ...xmlText(strFromU8(entries[name]), ext).map(row => Array.from(row, value =>
+        typeof value === 'string' ? value : strings[value?.stringIndex] ?? ''))
+    ]);
   }
+  if (ext === 'ods') return names.flatMap(name => xmlText(strFromU8(entries[name]), ext));
   return names.map(name => xmlText(strFromU8(entries[name]), ext)).join('\n\n').trim();
+}
+function splitTable(source, ext) {
+  if (ext === 'tsv') return readDelimited(source, '\t');
+  const sample = source.slice(0, 16384);
+  const candidates = [',', ';', '\t'];
+  const delimiter = candidates.reduce((best, candidate) =>
+    readDelimited(sample, candidate)[0].length > readDelimited(sample, best)[0].length ? candidate : best);
+  return readDelimited(source, delimiter);
+}
+export async function documentText(file, signal) {
+  checkDocumentSize(file);
+  const ext = extension(file);
+  if (ext === 'pdf') return (await pdfText(file, { signal })).join('\n\n').trim();
+  if (officeMedia.test(ext)) {
+    const value = await officeContent(file, signal);
+    return Array.isArray(value) ? value.map(row => row.join('\t')).join('\n') : value;
+  }
+  const text = await file.text();
+  if (ext === 'rtf') return readRtf(text);
+  if (ext === 'html' || ext === 'htm') return markupText(text, true);
+  return text;
+}
+async function exportImages(file, target, signal, report) {
+  const files = extension(file) === 'pdf'
+    ? Object.fromEntries((await pdfImages(file, target, signal, report)).map(({ name, bytes }) => [name, bytes]))
+    : Object.fromEntries(Object.entries(await documentZip(file, signal, name => /\.(png|jpe?g|gif|webp|bmp|tiff?|heic|avif)$/i.test(name)))
+      .map(([name, bytes], index) => ['image-' + (index + 1) + '.' + name.split('.').pop().toLowerCase(), bytes]));
+  if (!Object.keys(files).length) throw new Error('В документе нет встроенных растровых изображений.');
+  return new Blob([await archive(files, signal)], { type: mime('zip') });
+}
+async function convertDocument(file, target, signal, report) {
+  checkDocumentSize(file);
+  const ext = extension(file);
+  if (target === 'docx-layout') return makeWord([], signal, await pdfImages(file, target, signal, report));
+  if (target === 'images' || target === 'pages-png' || target === 'pages-jpg') return exportImages(file, target, signal, report);
+  if (['xlsx', 'csv', 'tsv'].includes(target)) {
+    const rows = ext === 'csv' || ext === 'tsv' ? splitTable(await file.text(), ext) : await officeContent(file, signal);
+    return target === 'xlsx' ? makeSpreadsheet(rows, signal) : new Blob([makeDelimited(rows, target)], { type: mime(target) });
+  }
+  const pages = ext === 'pdf' ? await pdfText(file, { signal, mode: target === 'txt-ocr' ? 'force' : 'auto', report }) : [await documentText(file, signal)];
+  if (!pages.some(page => page.trim())) throw new Error('Текст не найден. Попробуйте PDF с более чётким сканом или сохраните страницы как изображения.');
+  if (target === 'pdf') return makePdf(pages[0], signal);
+  if (target === 'json' && ext === 'json') return new Blob([JSON.stringify(JSON.parse(pages[0]), null, 2) + '\n'], { type: mime('json') });
+  return writeDocument(outputExtension(target), pages, file.name, signal, mime);
 }
 
 async function makePdf(content, signal) {
@@ -282,10 +355,7 @@ export async function convert(file, target, signal, report) {
   const kind = category(file);
   let blob;
   if (kind === 'Документы') {
-    const text = await documentText(file, signal);
-    if (!text.trim()) throw new Error('Текст не найден. Для сканов требуется распознавание текста.');
-    if (target === 'pdf') blob = await makePdf(text, signal);
-    else blob = new Blob([target === 'json' ? JSON.stringify(JSON.parse(text), null, 2) + '\n' : text], { type: mime(target) });
+    blob = await convertDocument(file, target, signal, report);
   } else if (kind === 'Фото') {
     if (target === 'tiff') blob = await transcode(file, ['-frames:v', '1', '-c:v', 'tiff'], target, signal, report);
     else {
@@ -311,5 +381,6 @@ export async function convert(file, target, signal, report) {
   }
   abortCheck(signal);
   const stem = file.name.replace(/\.[^.]+$/, '') || 'convert';
-  return new File([blob], stem + '.' + target, { type: blob.type });
+  const qualifier = { 'docx-layout': '-layout', 'txt-ocr': '-ocr', images: '-images', 'pages-png': '-pages-png', 'pages-jpg': '-pages-jpg' }[target] || '';
+  return new File([blob], stem + qualifier + '.' + outputExtension(target), { type: blob.type });
 }

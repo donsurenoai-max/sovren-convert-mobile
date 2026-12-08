@@ -1,7 +1,7 @@
-const shell = 'sovren-convert-mobile-0.1.3-3';
+const shell = 'sovren-convert-mobile-0.1.4-1';
 const files = [
-  './', './index.html', './app.css', './app.js', './engine.js', './manifest.webmanifest', './licenses.html',
-  './licenses/fflate.txt', './licenses/heic2any.txt', './licenses/pdf-lib.txt', './licenses/pdfjs.txt',
+  './', './index.html', './app.css', './app.js', './engine.js', './document-output.js', './pdf-tools.js', './text-input.js', './manifest.webmanifest', './licenses.html',
+  './licenses/tesseract.txt', './vendor/ocr/tesseract.min.js', './vendor/ocr/worker.min.js', './licenses/fflate.txt', './licenses/heic2any.txt', './licenses/pdf-lib.txt', './licenses/pdfjs.txt',
   './assets/Brand.png', './assets/icon-180.png', './assets/icon-192.png', './assets/icon-512.png',
   './vendor/index.js', './vendor/classes.js', './vendor/const.js', './vendor/errors.js',
   './vendor/types.js', './vendor/utils.js', './vendor/worker.js', './vendor/fflate.js',
@@ -24,7 +24,8 @@ self.addEventListener('fetch', event => {
     event.respondWith(caches.open(shell).then(cache => cache.match('./index.html')).then(cached => cached || fetch(request)));
     return;
   }
-  if (!files.some(file => new URL(file, scope).href === request.url)) return;
+  const pdfResource = ['vendor/cmaps/', 'vendor/standard_fonts/'].some(prefix => pathname.startsWith(home + prefix));
+  if (!pdfResource && !files.some(file => new URL(file, scope).href === request.url)) return;
   event.respondWith((async () => {
     const cache = await caches.open(shell);
     const cached = await cache.match(request);
