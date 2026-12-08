@@ -48,3 +48,10 @@ a{color:var(--amber)}
 .zip-choice input{width:20px;height:20px;accent-color:var(--amber)}
 #zip-status{margin:8px 0 0}
 #zip-status:empty{display:none}
+
+#trim-fields{min-width:0;margin:0 0 14px;padding:8px 12px;border:1px solid var(--line);border-radius:10px}
+#trim-fields legend{padding:0 5px}
+.trim-inputs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.trim-inputs input{display:block;width:100%;margin-top:4px;min-height:44px;border:1px solid var(--line);border-radius:9px;padding:8px 10px;background:var(--bg);color:var(--text);font:inherit}
+#trim-hint,#trim-duration{margin:8px 0 0;font-size:.85rem}
+#trim-duration:empty{display:none}

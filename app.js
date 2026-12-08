@@ -1,4 +1,4 @@
-import { abortCheck, catalog, category, convert, documentText, extension, formatHint, formatLabel, formats, imageCanvas, makeResultArchive, renderPdf } from './engine.js?v=0.1.6';
+import { abortCheck, catalog, category, convert, documentText, extension, formatHint, formatLabel, formats, imageCanvas, makeResultArchive, renderPdf } from './engine.js?v=0.1.7';
 
 const byId = id => document.getElementById(id);
 const queue = byId('queue');
@@ -6,6 +6,10 @@ const status = byId('status');
 const detail = byId('detail');
 const format = byId('format');
 const preview = byId('preview');
+const trimFields = byId('trim-fields');
+const trimStart = byId('trim-start');
+const trimEnd = byId('trim-end');
+const seconds = new Intl.NumberFormat('ru', { maximumFractionDigits: 6, useGrouping: false });
 const resultPreview = byId('result-preview');
 const pendingPreviews = new WeakMap();
 const items = [];
@@ -27,7 +31,7 @@ function clearPreview(container) {
   container.replaceChildren();
 }
 
-async function showPreview(container, file) {
+async function showPreview(container, file, onDuration) {
   clearPreview(container);
   const state = { controller: new AbortController() };
   const signal = state.controller.signal;
@@ -42,6 +46,9 @@ async function showPreview(container, file) {
       node.controls = true;
       node.preload = 'metadata';
       node.playsInline = true;
+      if (onDuration) node.addEventListener('durationchange', () => {
+        if (!signal.aborted && Number.isFinite(node.duration)) onDuration(node.duration);
+      });
     }
     node.onerror = async () => {
       if (signal.aborted) return;
@@ -242,6 +249,7 @@ function updateControls() {
   const active = operation?.item === selected && Boolean(operation);
   byId('convert').disabled = Boolean(operation);
   format.disabled = active;
+  trimFields.disabled = active;
   byId('cancel').hidden = !active;
   byId('progress').hidden = !active;
   if (active && operation.value > 0) byId('progress').value = operation.value;
@@ -260,7 +268,19 @@ function select(item) {
   byId('file-name').textContent = item.file.name + ' · ' + new Intl.NumberFormat('ru', {
     style: 'unit', unit: 'megabyte', maximumFractionDigits: 2
   }).format(item.file.size / 1e6);
-  void showPreview(preview, item.file);
+  trimFields.hidden = !['Аудио', 'Видео'].includes(category(item.file));
+  trimStart.value = item.trimStart || '';
+  trimEnd.value = item.trimEnd || '';
+  function showDuration() {
+    const duration = Number.isFinite(item.duration) ? seconds.format(item.duration) : '';
+    trimEnd.placeholder = duration || 'До конца';
+    byId('trim-duration').textContent = duration ? 'Длительность исходника: ' + duration + ' с' : '';
+  }
+  showDuration();
+  void showPreview(preview, item.file, duration => {
+    item.duration = duration;
+    showDuration();
+  });
   const targets = formats(item.file);
   format.replaceChildren(...targets.map(ext => new Option(formatLabel(ext), ext)));
   if (item.target) format.value = item.target;
@@ -295,11 +315,19 @@ format.onchange = () => {
   selected.target = format.value;
   byId('format-hint').textContent = formatHint(selected.file, format.value);
 };
+function rememberTrim() {
+  if (!selected) return;
+  selected.trimStart = trimStart.value;
+  selected.trimEnd = trimEnd.value;
+}
+trimStart.oninput = trimEnd.oninput = rememberTrim;
 byId('conversion').onsubmit = async event => {
   event.preventDefault();
   if (operation || !selected || !format.value) return;
   const item = selected;
   const target = item.target = format.value;
+  rememberTrim();
+  const trim = trimFields.hidden ? undefined : { start: item.trimStart, end: item.trimEnd, sourceDuration: item.duration };
   const controller = new AbortController();
   operation = { item, controller, value: 0 };
   const { signal } = controller;
@@ -310,7 +338,7 @@ byId('conversion').onsubmit = async event => {
       if (message) status.textContent = message;
       operation.value = value;
       if (selected === item) updateControls();
-    });
+    }, trim);
     disposeResult(item.result);
     item.result = { ...result, active: 0, checked: new Set(result.files.keys()) };
     status.textContent = 'Готово · ' + (result.archiveName ? 'Файлов: ' + result.files.length : result.files[0].name);

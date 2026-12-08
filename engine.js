@@ -1,7 +1,7 @@
 import { archive, documentTypes, makeDelimited, makeSpreadsheet, makeWord, outputExtension, pdfTargets, textTargets, writeDocument } from './document-output.js';
-import { pdfImages, pdfText } from './pdf-tools.js?v=0.1.6';
+import { pdfImages, pdfText } from './pdf-tools.js?v=0.1.7';
 import { markupText, readDelimited, readRtf } from './text-input.js';
-export { renderPdf } from './pdf-tools.js?v=0.1.6';
+export { renderPdf } from './pdf-tools.js?v=0.1.7';
 
 const coreURL = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/ffmpeg-core';
 const coreIntegrity = {
@@ -100,13 +100,39 @@ function loadScript(path, property) {
     document.head.append(script);
   });
 }
-async function transcode(file, args, suffix, signal, report) {
+function mediaTrim({ start = '', end = '', sourceDuration } = {}) {
+  const parse = (value, label) => {
+    const text = value.trim().replace(',', '.');
+    if (!text) return undefined;
+    if (!/^(?:\d+(?:\.\d{1,6})?|\.\d{1,6})$/.test(text) || !Number.isSafeInteger(Math.round(Number(text) * 1e6))) {
+      throw new Error(label + ' укажите в секундах, например 12 или 12,5.');
+    }
+    return Number(text);
+  };
+  const inPoint = parse(start, 'Начало') ?? 0;
+  let outPoint = parse(end, 'Конец');
+  if (outPoint !== undefined && outPoint <= inPoint) throw new Error('Конец должен быть позже начала.');
+  if (Number.isFinite(sourceDuration)) {
+    if (inPoint > 0 && inPoint >= sourceDuration) throw new Error('Начало должно быть раньше конца исходного файла.');
+    if (outPoint !== undefined && outPoint > sourceDuration) {
+      if (outPoint - sourceDuration > 0.000001) throw new Error('Конец выходит за длительность исходного файла.');
+      outPoint = sourceDuration;
+    }
+  }
+  if (!inPoint && outPoint === undefined) return undefined;
+  return { start: inPoint, duration: outPoint === undefined ? undefined : outPoint - inPoint };
+}
+
+async function transcode(file, args, suffix, signal, report, clip) {
   if (file.size > 200 * 1024 ** 2) throw new Error('Для этого преобразования выберите файл размером до 200 МБ.');
   const { FFmpeg } = await import('./vendor/index.js');
   abortCheck(signal);
   const ffmpeg = engine ??= new FFmpeg();
   const terminate = () => { ffmpeg.terminate(); engine = undefined; engineReady = undefined; };
-  const progress = ({ progress }) => report(Math.max(0, Math.min(0.98, progress || 0)));
+  const progress = ({ progress, time }) => {
+    const ratio = clip?.duration && Number.isFinite(time) ? time / (clip.duration * 1e6) : progress;
+    report(Math.max(0, Math.min(0.98, ratio || 0)));
+  };
   const input = 'input.' + extension(file).replace(/[^a-z0-9]/g, '');
   const output = 'result.' + suffix;
   signal?.addEventListener('abort', terminate, { once: true });
@@ -117,8 +143,11 @@ async function transcode(file, args, suffix, signal, report) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     abortCheck(signal);
     await ffmpeg.writeFile(input, bytes);
-    const status = await ffmpeg.exec(['-i', input, ...args, output]);
-    if (status !== 0) throw new Error('Не удалось декодировать файл или записать выбранный формат.');
+    const seek = clip?.start ? ['-ss', clip.start.toFixed(6)] : [];
+    const limit = clip?.duration !== undefined ? ['-t', clip.duration.toFixed(6)] : [];
+    const status = await ffmpeg.exec(['-abort_on', 'empty_output', ...seek, '-i', input, ...limit, ...args, output]);
+    if (status !== 0) throw new Error(clip ? 'Не удалось сохранить фрагмент. Проверьте границы и формат файла.' :
+      'Не удалось декодировать файл или записать выбранный формат.');
     return new Blob([await ffmpeg.readFile(output)], { type: mime(suffix) });
   } finally {
     ffmpeg.off('progress', progress);
@@ -358,7 +387,7 @@ async function makePdf(content, signal) {
   abortCheck(signal);
   return new Blob([await pdf.save()], { type: mime('pdf') });
 }
-export async function convert(file, target, signal, report) {
+export async function convert(file, target, signal, report, trim) {
   if (!formats(file).includes(target)) throw new Error('Этот формат недоступен для файла.');
   const stem = file.name.replace(/\.[^.]+$/, '') || 'convert';
   if (['images', 'pages-png', 'pages-jpg'].includes(target)) {
@@ -367,6 +396,7 @@ export async function convert(file, target, signal, report) {
     return { files, archiveName: stem + '-' + target + '.zip' };
   }
   const kind = category(file);
+  const clip = kind === 'Аудио' || kind === 'Видео' ? mediaTrim(trim) : undefined;
   let blob;
   if (kind === 'Документы') {
     blob = await convertDocument(file, target, signal, report);
@@ -391,10 +421,10 @@ export async function convert(file, target, signal, report) {
   } else {
     const args = video[target] ? ['-map', '0:v:0', '-map', '0:a:0?', ...video[target]] : ['-map', '0:a:0', '-c:a', audio[target]];
     if (target === 'mp4' || target === 'mov') args.push('-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2');
-    blob = await transcode(file, args, target, signal, report);
+    blob = await transcode(file, args, target, signal, report, clip);
   }
   abortCheck(signal);
-  const qualifier = { 'docx-layout': '-layout', 'txt-ocr': '-ocr' }[target] || '';
+  const qualifier = clip ? '-clip' : ({ 'docx-layout': '-layout', 'txt-ocr': '-ocr' }[target] || '');
   const output = new File([blob], stem + qualifier + '.' + outputExtension(target), { type: blob.type });
   return { files: [output] };
 }

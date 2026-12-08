@@ -1,6 +1,6 @@
-const shell = 'sovren-convert-mobile-0.1.6-1';
+const shell = 'sovren-convert-mobile-0.1.7-1';
 const files = [
-  './index.html', './latest.html', './app.css?v=0.1.6', './app.js?v=0.1.6', './engine.js?v=0.1.6', './document-output.js', './pdf-tools.js?v=0.1.6', './text-input.js', './manifest.webmanifest', './licenses.html',
+  './index.html', './latest.html', './app.css?v=0.1.7', './app.js?v=0.1.7', './engine.js?v=0.1.7', './document-output.js', './pdf-tools.js?v=0.1.7', './text-input.js', './manifest.webmanifest', './licenses.html',
   './licenses/tesseract.txt', './vendor/ocr/tesseract.min.js', './vendor/ocr/worker.min.js', './licenses/fflate.txt', './licenses/heic2any.txt', './licenses/pdf-lib.txt', './licenses/pdfjs.txt',
   './assets/Brand.png', './assets/icon-180.png', './assets/icon-192.png', './assets/icon-512.png',
   './vendor/index.js', './vendor/classes.js', './vendor/const.js', './vendor/errors.js',
