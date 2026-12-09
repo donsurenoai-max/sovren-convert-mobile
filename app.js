@@ -1,4 +1,4 @@
-import { abortCheck, catalog, category, convert, documentText, extension, formatHint, formatLabel, formats, imageCanvas, makeResultArchive, renderPdf } from './engine.js?v=0.1.7';
+import { abortCheck, catalog, category, convert, documentText, extension, formatHint, formatLabel, formats, imageCanvas, makeResultArchive, parseMediaTime, renderPdf } from './engine.js?v=0.1.8';
 
 const byId = id => document.getElementById(id);
 const queue = byId('queue');
@@ -9,7 +9,11 @@ const preview = byId('preview');
 const trimFields = byId('trim-fields');
 const trimStart = byId('trim-start');
 const trimEnd = byId('trim-end');
-const seconds = new Intl.NumberFormat('ru', { maximumFractionDigits: 6, useGrouping: false });
+const trimPosition = byId('trim-position');
+const trimError = byId('trim-error');
+const markStart = byId('mark-start');
+const markEnd = byId('mark-end');
+let trimPlayer;
 const resultPreview = byId('result-preview');
 const pendingPreviews = new WeakMap();
 const items = [];
@@ -26,12 +30,13 @@ function previewMessage(container, text) {
 function clearPreview(container) {
   const previous = pendingPreviews.get(container);
   previous?.controller.abort();
+  container.querySelector('audio,video')?.pause();
   if (previous?.url) URL.revokeObjectURL(previous.url);
   pendingPreviews.delete(container);
   container.replaceChildren();
 }
 
-async function showPreview(container, file, onDuration) {
+async function showPreview(container, file, connectPlayer) {
   clearPreview(container);
   const state = { controller: new AbortController() };
   const signal = state.controller.signal;
@@ -46,9 +51,7 @@ async function showPreview(container, file, onDuration) {
       node.controls = true;
       node.preload = 'metadata';
       node.playsInline = true;
-      if (onDuration) node.addEventListener('durationchange', () => {
-        if (!signal.aborted && Number.isFinite(node.duration)) onDuration(node.duration);
-      });
+      connectPlayer?.(node, signal);
     }
     node.onerror = async () => {
       if (signal.aborted) return;
@@ -256,8 +259,83 @@ function updateControls() {
   else byId('progress').removeAttribute('value');
 }
 
+function formatClock(seconds, fractional = false) {
+  const scaled = fractional ? Math.round(seconds * 1e6) : Math.floor(seconds) * 1e6;
+  const whole = Math.floor(scaled / 1e6);
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor(whole / 60) % 60;
+  const remainder = String(whole % 60).padStart(2, '0');
+  const decimal = String(scaled % 1e6).padStart(6, '0').replace(/0+$/, '');
+  const clock = hours ? hours + ':' + String(minutes).padStart(2, '0') + ':' + remainder : minutes + ':' + remainder;
+  return decimal ? clock + ',' + decimal : clock;
+}
+
+function showTrimDuration(item) {
+  const duration = Number.isFinite(item.duration) ? formatClock(item.duration, true) : '';
+  trimEnd.placeholder = duration || 'До конца';
+  byId('trim-duration').textContent = duration ? 'Длительность исходника: ' + duration : '';
+}
+
+function connectTrimPlayer(item, player, signal) {
+  trimPlayer = player;
+  byId('trim-player').hidden = false;
+  const update = () => {
+    if (signal.aborted) return;
+    if (Number.isFinite(player.duration)) {
+      item.duration = player.duration;
+      showTrimDuration(item);
+    }
+    const ready = player.readyState >= 1 && !player.error && Number.isFinite(player.currentTime);
+    if (ready) trimPosition.textContent = 'Позиция ' + formatClock(player.currentTime);
+    markStart.disabled = markEnd.disabled = !ready || !player.paused || player.seeking;
+  };
+  for (const event of ['loadedmetadata', 'durationchange', 'timeupdate', 'pause', 'play', 'seeking', 'seeked', 'error']) {
+    player.addEventListener(event, update, { signal });
+  }
+  update();
+}
+
+function setTrimTime(field, value, movePlayer) {
+  if (!selected || !Number.isFinite(value)) return;
+  const duration = selected.duration;
+  value = Math.max(0, Math.min(value, Number.isFinite(duration) ? duration : Infinity));
+  const start = parseMediaTime(trimStart.value) ?? 0;
+  const end = parseMediaTime(trimEnd.value) ?? duration;
+  if ((field === 'start' && value >= end) || (field === 'end' && value <= start)) {
+    trimError.textContent = 'Конец должен быть позже начала.';
+    return;
+  }
+  const input = field === 'start' ? trimStart : trimEnd;
+  input.value = formatClock(value, true);
+  trimError.textContent = '';
+  rememberTrim();
+  if (movePlayer && trimPlayer?.paused && trimPlayer.readyState >= 1) trimPlayer.currentTime = value;
+}
+
+markStart.onclick = () => setTrimTime('start', Math.floor(trimPlayer.currentTime), false);
+markEnd.onclick = () => {
+  const cursor = trimPlayer.currentTime;
+  const start = parseMediaTime(trimStart.value) ?? 0;
+  const whole = Math.floor(cursor);
+  setTrimTime('end', whole <= start || trimPlayer.ended ? cursor : whole, false);
+};
+for (const button of trimFields.querySelectorAll('[data-trim-field]')) {
+  button.onclick = () => {
+    const field = button.dataset.trimField;
+    const input = field === 'start' ? trimStart : trimEnd;
+    const time = parseMediaTime(input.value);
+    const base = time ?? (field === 'start' ? 0 : selected.duration ?? trimPlayer?.currentTime ?? 0);
+    if (!Number.isFinite(base)) { trimError.textContent = 'Введите время, например 1:20.'; return; }
+    setTrimTime(field, base + Number(button.dataset.step), true);
+  };
+}
+
 function select(item) {
   selected = item;
+  trimPlayer = undefined;
+  byId('trim-player').hidden = true;
+  trimPosition.textContent = 'Позиция 0:00';
+  trimError.textContent = '';
   updateQueue();
   detail.hidden = !item;
   if (!item) {
@@ -271,16 +349,8 @@ function select(item) {
   trimFields.hidden = !['Аудио', 'Видео'].includes(category(item.file));
   trimStart.value = item.trimStart || '';
   trimEnd.value = item.trimEnd || '';
-  function showDuration() {
-    const duration = Number.isFinite(item.duration) ? seconds.format(item.duration) : '';
-    trimEnd.placeholder = duration || 'До конца';
-    byId('trim-duration').textContent = duration ? 'Длительность исходника: ' + duration + ' с' : '';
-  }
-  showDuration();
-  void showPreview(preview, item.file, duration => {
-    item.duration = duration;
-    showDuration();
-  });
+  showTrimDuration(item);
+  void showPreview(preview, item.file, (player, signal) => connectTrimPlayer(item, player, signal));
   const targets = formats(item.file);
   format.replaceChildren(...targets.map(ext => new Option(formatLabel(ext), ext)));
   if (item.target) format.value = item.target;
@@ -320,7 +390,18 @@ function rememberTrim() {
   selected.trimStart = trimStart.value;
   selected.trimEnd = trimEnd.value;
 }
-trimStart.oninput = trimEnd.oninput = rememberTrim;
+trimStart.oninput = trimEnd.oninput = () => {
+  trimError.textContent = '';
+  rememberTrim();
+};
+for (const input of [trimStart, trimEnd]) {
+  input.addEventListener('blur', () => {
+    const time = parseMediaTime(input.value);
+    if (!Number.isFinite(time)) return;
+    input.value = formatClock(time, true);
+    rememberTrim();
+  });
+}
 byId('conversion').onsubmit = async event => {
   event.preventDefault();
   if (operation || !selected || !format.value) return;
@@ -328,6 +409,7 @@ byId('conversion').onsubmit = async event => {
   const target = item.target = format.value;
   rememberTrim();
   const trim = trimFields.hidden ? undefined : { start: item.trimStart, end: item.trimEnd, sourceDuration: item.duration };
+  trimError.textContent = '';
   const controller = new AbortController();
   operation = { item, controller, value: 0 };
   const { signal } = controller;
@@ -344,8 +426,9 @@ byId('conversion').onsubmit = async event => {
     status.textContent = 'Готово · ' + (result.archiveName ? 'Файлов: ' + result.files.length : result.files[0].name);
     if (selected === item) showResult();
   } catch (error) {
-    status.textContent = signal.aborted ? 'Конвертация отменена.' :
-      'Ошибка · ' + (error instanceof Error ? error.message : String(error));
+    const message = error instanceof Error ? error.message : String(error);
+    status.textContent = signal.aborted ? 'Конвертация отменена.' : 'Ошибка · ' + message;
+    if (trim && !signal.aborted && selected === item) trimError.textContent = message;
   } finally {
     operation = undefined;
     updateControls();

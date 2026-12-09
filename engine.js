@@ -1,7 +1,7 @@
 import { archive, documentTypes, makeDelimited, makeSpreadsheet, makeWord, outputExtension, pdfTargets, textTargets, writeDocument } from './document-output.js';
-import { pdfImages, pdfText } from './pdf-tools.js?v=0.1.7';
+import { pdfImages, pdfText } from './pdf-tools.js?v=0.1.8';
 import { markupText, readDelimited, readRtf } from './text-input.js';
-export { renderPdf } from './pdf-tools.js?v=0.1.7';
+export { renderPdf } from './pdf-tools.js?v=0.1.8';
 
 const coreURL = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/ffmpeg-core';
 const coreIntegrity = {
@@ -100,17 +100,24 @@ function loadScript(path, property) {
     document.head.append(script);
   });
 }
+export function parseMediaTime(value) {
+  const text = value.trim().replace(',', '.');
+  if (!text) return undefined;
+  const parts = text.split(':');
+  const tail = parts.pop();
+  if (parts.length > 2 || !/^(?:\d+(?:\.\d{1,6})?|\.\d{1,6})$/.test(tail) ||
+      parts.some(part => !/^\d+$/.test(part)) ||
+      (parts.length > 0 && Number(tail) >= 60) || (parts.length === 2 && Number(parts[1]) >= 60)) return NaN;
+  const result = parts.reduce((seconds, part) => seconds * 60 + Number(part), 0) * 60 + Number(tail);
+  return Number.isSafeInteger(Math.round(result * 1e6)) ? result : NaN;
+}
+
 function mediaTrim({ start = '', end = '', sourceDuration } = {}) {
-  const parse = (value, label) => {
-    const text = value.trim().replace(',', '.');
-    if (!text) return undefined;
-    if (!/^(?:\d+(?:\.\d{1,6})?|\.\d{1,6})$/.test(text) || !Number.isSafeInteger(Math.round(Number(text) * 1e6))) {
-      throw new Error(label + ' укажите в секундах, например 12 или 12,5.');
-    }
-    return Number(text);
-  };
-  const inPoint = parse(start, 'Начало') ?? 0;
-  let outPoint = parse(end, 'Конец');
+  const inPoint = parseMediaTime(start) ?? 0;
+  let outPoint = parseMediaTime(end);
+  if (Number.isNaN(inPoint) || Number.isNaN(outPoint)) {
+    throw new Error('Введите время в формате 1:20 или 1:38:47. Можно также указать секунды.');
+  }
   if (outPoint !== undefined && outPoint <= inPoint) throw new Error('Конец должен быть позже начала.');
   if (Number.isFinite(sourceDuration)) {
     if (inPoint > 0 && inPoint >= sourceDuration) throw new Error('Начало должно быть раньше конца исходного файла.');
