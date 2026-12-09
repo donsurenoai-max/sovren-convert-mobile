@@ -1,4 +1,5 @@
 :root{color-scheme:dark;--bg:#1b1d1f;--panel:#25272a;--amber:#d9ad5e;--text:#f4f0e9;--muted:#c0b9ad;--line:#494740;font:16px/1.5 system-ui,sans-serif}
+html,button,a,input,select,summary,label,#result-files,pre{touch-action:manipulation}
 *,*::before,*::after{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;min-height:100vh;min-height:100dvh;background:var(--bg);color:var(--text);display:flex;flex-direction:column}
